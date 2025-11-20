@@ -1,0 +1,435 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// ENUMS
+// ============================================
+
+enum UserRole {
+  CUSTOMER
+  DRIVER
+  ADMIN
+  RESTAURANT_OWNER
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PREPARING
+  READY_FOR_PICKUP
+  OUT_FOR_DELIVERY
+  DELIVERED
+  CANCELLED
+}
+
+enum OrderType {
+  IMMEDIATE
+  PREORDER
+}
+
+enum DeliveryStatus {
+  ASSIGNED
+  PICKED_UP
+  IN_TRANSIT
+  DELIVERED
+  FAILED
+}
+
+enum PayoutStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum DriverStatus {
+  AVAILABLE
+  BUSY
+  OFFLINE
+}
+
+enum ServiceType {
+  DELIVERY
+  TAKEAWAY
+  DINE_IN
+}
+
+// ============================================
+// USER & AUTHENTICATION
+// ============================================
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  password      String
+  firstName     String
+  lastName      String
+  phone         String?
+  role          UserRole  @default(CUSTOMER)
+  isActive      Boolean   @default(true)
+  emailVerified Boolean   @default(false)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Relations
+  addresses     Address[]
+  orders        Order[]
+  driverProfile DriverProfile?
+  restaurant    Restaurant?
+  reviews       Review[]
+  passwordResets PasswordReset[]
+
+  @@index([email])
+  @@index([role])
+}
+
+model PasswordReset {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  // Relations
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([token])
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Address {
+  id           String   @id @default(cuid())
+  userId       String
+  label        String?  // Home, Work, etc.
+  street       String
+  city         String
+  state        String
+  zipCode      String
+  country      String   @default("US")
+  latitude     Float?
+  longitude    Float?
+  isDefault    Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relations
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orders       Order[]
+
+  @@index([userId])
+}
+
+// ============================================
+// DRIVER
+// ============================================
+
+model DriverProfile {
+  id              String       @id @default(cuid())
+  userId          String       @unique
+  licenseNumber   String
+  vehicleType     String
+  vehiclePlate    String
+  vehicleModel    String?
+  vehicleColor    String?
+  status          DriverStatus @default(OFFLINE)
+  currentLatitude Float?
+  currentLongitude Float?
+  rating          Float        @default(5.0)
+  totalDeliveries Int          @default(0)
+  isVerified      Boolean      @default(false)
+  verificationNotes String?
+  stripeAccountId String?      // Stripe Connect account ID for payouts
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  // Relations
+  user            User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deliveries      Delivery[]
+  payouts         Payout[]
+  documents       DriverDocument[]
+  schedules       DriverSchedule[]
+
+  @@index([status])
+  @@index([isVerified])
+}
+
+// ============================================
+// DRIVER DOCUMENTS & SCHEDULING
+// ============================================
+
+enum DocumentType {
+  DRIVERS_LICENSE
+  VEHICLE_REGISTRATION
+  INSURANCE
+  PROFILE_PHOTO
+  VEHICLE_PHOTO
+  BACKGROUND_CHECK
+}
+
+enum DocumentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+}
+
+model DriverDocument {
+  id          String         @id @default(cuid())
+  driverId    String
+  type        DocumentType
+  fileUrl     String
+  fileName    String
+  status      DocumentStatus @default(PENDING)
+  expiresAt   DateTime?
+  reviewedAt  DateTime?
+  reviewNotes String?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  // Relations
+  driver      DriverProfile  @relation(fields: [driverId], references: [id], onDelete: Cascade)
+
+  @@index([driverId])
+  @@index([type])
+  @@index([status])
+}
+
+model DriverSchedule {
+  id          String   @id @default(cuid())
+  driverId    String
+  dayOfWeek   Int      // 0-6 (Sunday-Saturday)
+  startTime   String   // HH:mm format
+  endTime     String   // HH:mm format
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  driver      DriverProfile @relation(fields: [driverId], references: [id], onDelete: Cascade)
+
+  @@unique([driverId, dayOfWeek])
+  @@index([driverId])
+}
+
+// ============================================
+// RESTAURANT & MENU
+// ============================================
+
+model Restaurant {
+  id          String   @id @default(cuid())
+  ownerId     String   @unique
+  name        String
+  description String?
+  phone       String
+  email       String?
+  street      String
+  city        String
+  state       String
+  zipCode     String
+  latitude    Float?
+  longitude   Float?
+  rating      Float    @default(5.0)
+  isActive    Boolean  @default(true)
+  openingTime String?  // e.g., "09:00"
+  closingTime String?  // e.g., "22:00"
+  imageUrl    String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  owner       User           @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  categories  MenuCategory[]
+  orders      Order[]
+  reviews     Review[]
+
+  @@index([city])
+  @@index([isActive])
+}
+
+model MenuCategory {
+  id           String   @id @default(cuid())
+  restaurantId String
+  name         String
+  description  String?
+  sortOrder    Int      @default(0)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relations
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  items        MenuItem[]
+
+  @@index([restaurantId])
+}
+
+model MenuItem {
+  id          String   @id @default(cuid())
+  categoryId  String
+  name        String
+  description String?
+  price       Decimal  @db.Decimal(10, 2)
+  imageUrl    String?
+  isAvailable Boolean  @default(true)
+  prepTime    Int?     // in minutes
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  category    MenuCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  orderItems  OrderItem[]
+
+  @@index([categoryId])
+  @@index([isAvailable])
+}
+
+// ============================================
+// ORDERS
+// ============================================
+
+model Order {
+  id               String      @id @default(cuid())
+  orderNumber      String      @unique
+  userId           String
+  restaurantId     String
+  addressId        String
+  type             OrderType   @default(IMMEDIATE)
+  status           OrderStatus @default(PENDING)
+  serviceType      ServiceType @default(DELIVERY)
+  tableNumber      String?     // For dine-in orders
+  scheduledFor     DateTime?   // For preorders
+  subtotal         Decimal     @db.Decimal(10, 2)
+  deliveryFee      Decimal     @db.Decimal(10, 2)
+  tax              Decimal     @db.Decimal(10, 2)
+  total            Decimal     @db.Decimal(10, 2)
+  specialInstructions String?
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  // Relations
+  user             User        @relation(fields: [userId], references: [id])
+  restaurant       Restaurant  @relation(fields: [restaurantId], references: [id])
+  deliveryAddress  Address     @relation(fields: [addressId], references: [id])
+  items            OrderItem[]
+  delivery         Delivery?
+  review           Review?
+
+  @@index([userId])
+  @@index([restaurantId])
+  @@index([status])
+  @@index([type])
+  @@index([serviceType])
+  @@index([scheduledFor])
+  @@index([createdAt])
+}
+
+model OrderItem {
+  id         String  @id @default(cuid())
+  orderId    String
+  menuItemId String
+  quantity   Int
+  unitPrice  Decimal @db.Decimal(10, 2)
+  totalPrice Decimal @db.Decimal(10, 2)
+  notes      String?
+
+  // Relations
+  order      Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menuItem   MenuItem @relation(fields: [menuItemId], references: [id])
+
+  @@index([orderId])
+}
+
+// ============================================
+// DELIVERY
+// ============================================
+
+model Delivery {
+  id              String         @id @default(cuid())
+  orderId         String         @unique
+  driverId        String
+  status          DeliveryStatus @default(ASSIGNED)
+  pickupTime      DateTime?
+  deliveredTime   DateTime?
+  estimatedTime   Int?           // in minutes
+  driverEarnings  Decimal        @db.Decimal(10, 2)
+  platformFee     Decimal        @db.Decimal(10, 2)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  // Relations
+  order           Order          @relation(fields: [orderId], references: [id])
+  driver          DriverProfile  @relation(fields: [driverId], references: [id])
+
+  @@index([driverId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+// ============================================
+// PAYOUTS & COMMISSIONS
+// ============================================
+
+model Payout {
+  id            String       @id @default(cuid())
+  driverId      String
+  amount        Decimal      @db.Decimal(10, 2)
+  status        PayoutStatus @default(PENDING)
+  periodStart   DateTime
+  periodEnd     DateTime
+  transactionId String?
+  processedAt   DateTime?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  // Relations
+  driver        DriverProfile @relation(fields: [driverId], references: [id])
+
+  @@index([driverId])
+  @@index([status])
+  @@index([periodStart, periodEnd])
+}
+
+model CommissionRate {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  rate        Decimal  @db.Decimal(5, 4) // e.g., 0.15 for 15%
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([isActive])
+}
+
+// ============================================
+// REVIEWS
+// ============================================
+
+model Review {
+  id           String   @id @default(cuid())
+  userId       String
+  orderId      String   @unique
+  restaurantId String
+  rating       Int      // 1-5
+  comment      String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relations
+  user         User       @relation(fields: [userId], references: [id])
+  order        Order      @relation(fields: [orderId], references: [id])
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id])
+
+  @@index([restaurantId])
+  @@index([rating])
+}
